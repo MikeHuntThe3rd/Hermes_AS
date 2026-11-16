@@ -5,7 +5,7 @@ mod handlers;
 mod responses;
 mod types;
 
-use std::{env, fs, sync::Arc, time::Duration, vec};
+use std::{collections::HashMap, env, fs, sync::Arc, time::Duration, vec};
 
 use axum::{
     Router,
@@ -14,7 +14,7 @@ use axum::{
 };
 
 use base64::Engine;
-use der::zeroize::Zeroize;
+use der::{Decode, Encode, zeroize::Zeroize};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use fred::{
     interfaces::ClientLike,
@@ -27,9 +27,14 @@ use jsonwebtoken::{DecodingKey, EncodingKey};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
+use x509_cert::{
+    builder::CertificateBuilder,
+    certificate::{CertificateInner, Rfc5280},
+    ext::pkix::SubjectKeyIdentifier,
+};
 
 use crate::{
-    certificates::intermediate_keys::Pki,
+    certificates::{intermediate_keys::Pki, profile_builder::IntermediateProfile},
     db::DbInterface,
     handlers::{
         delete::{delete_self, revoke_device},
@@ -117,17 +122,79 @@ async fn ensure_master_user(mut state: AppState) {
 fn load_imks() -> Vec<Intermediate> {
     let imks_dir_path =
         env::var("IMKS_DIR_PATH").expect("a directory for the intermediate keys must be set");
+    let imks_priv_key_paths =
+        env::var("IMKS_PRIV_KEY_PATHS").expect("a directory for the intermediate keys must be set");
+    let priv_key_paths: Vec<&str> = (&imks_priv_key_paths).split(';').collect();
+    let pub_to_priv_keys: HashMap<[u8; 32], SigningKey> = HashMap::new();
+
+    for priv_key_path in priv_key_paths {
+        let secret_key_bytes: &[u8; 32] = fs::read(priv_key_path)
+            .expect("file reads need to succeed")
+            .as_slice()
+            .try_into()
+            .expect("the read private key is of invalid length");
+        let signer = SigningKey::from_bytes(secret_key_bytes);
+        pub_to_priv_keys.insert(signer.verifying_key().to_bytes(), signer);
+    }
 
     let dir = fs::read_dir(imks_dir_path).expect("given directory must exist");
-    // let mut files
+    let mut files: Vec<Vec<u8>> = Vec::new();
 
     for file in dir {
         match file {
-            Ok(k) => {}
+            Ok(k) => {
+                let file_bytes = fs::read(k.path())
+                    .expect("file reading is expected to succeed check permissions");
+
+                files.push(file_bytes);
+            }
             Err(_) => {
                 panic!("a file entry couldnt be read")
             }
         }
+    }
+
+    let mut imks: Vec<Intermediate> = Vec::new();
+
+    for der in files {
+        let cert: CertificateInner<Rfc5280> =
+            CertificateInner::from_der(&der).expect("der certificate bytes are invalid");
+        let tbs = cert.tbs_certificate();
+
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let ski: Vec<u8> = tbs
+            .get_extension::<SubjectKeyIdentifier>()
+            .expect("extension extraction failed")
+            .expect("no ski extension found")
+            .1
+            .0
+            .as_bytes()
+            .to_vec();
+
+        let cert_pubk: &[u8; 32] = spki
+            .subject_public_key
+            .raw_bytes()
+            .try_into()
+            .expect("the public key in the certificate is invalid");
+
+        let signer = pub_to_priv_keys
+            .get(cert_pubk)
+            .expect("there was no match for a public key");
+
+        let not_before = tbs.validity().not_before.to_unix_duration().as_secs() as i64;
+        let not_after = tbs.validity().not_after.to_unix_duration().as_secs() as i64;
+
+        let imk = Intermediate {
+            key_id: hex::encode(&ski),
+            ski,
+            cert_der: der,
+            subject: tbs.subject().clone(),
+            signer: signer.clone(),
+            not_before,
+            not_after,
+            active: true,
+        };
+        imks.push(imk);
     }
     Vec::new()
 }
@@ -199,15 +266,6 @@ async fn setup() -> AppState {
     return state;
 }
 
-async fn palceholder_handler() -> Res<()> {
-    Res {
-        status: StatusCode::OK,
-        success: true,
-        msg: String::new(),
-        data: None,
-    }
-}
-
 #[tokio::main]
 async fn main() {
     dotenvy::dotenv().expect("a .env file is expected");
@@ -255,7 +313,7 @@ async fn main() {
 
     let api = Router::new()
         /* ===== INVITES ===== */
-        .route("/invite_new_user", post(palceholder_handler))
+        .route("/invite_new_user", post(create_new_user_invite))
         /* ===== AUTH ===== */
         .nest("/auth", auth)
         /* ===== USERS ===== */
