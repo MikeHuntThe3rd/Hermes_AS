@@ -5,7 +5,7 @@ mod handlers;
 mod responses;
 mod types;
 
-use std::{env, sync::Arc, time::Duration, vec};
+use std::{env, fs, sync::Arc, time::Duration, vec};
 
 use axum::{
     Router,
@@ -41,7 +41,7 @@ use crate::{
         post::*,
     },
     responses::error_t::InternalError,
-    types::{B64_ENGINE, ED25519_PKCS8_PREFIX, JwtSignerKey, PLACE_HOLDER_UUID, Res},
+    types::{B64_ENGINE, ED25519_PKCS8_PREFIX, Intermediate, JwtSignerKey, PLACE_HOLDER_UUID, Res},
 };
 use crate::{handlers::get::get_signed_ds_eps, types::PrivilegeT};
 use types::{AppState, User};
@@ -59,16 +59,16 @@ fn keys_from_seed(seed: &[u8; 32]) -> (EncodingKey, VerifyingKey) {
 }
 
 async fn ensure_master_user(mut state: AppState) {
-    let (usr_nm, pswrd) = (
-        env::var("M_USERNAME").expect("the variable for the master user's username is expected"),
-        env::var("M_PASSWORD").expect("the variable for the master user's password is expected"),
-    );
+    let username =
+        env::var("M_USERNAME").expect("the variable for the master user's username is expected");
+    let password =
+        env::var("M_PASSWORD").expect("the variable for the master user's password is expected");
 
     let user = state
         .pg_interface
         .select_one::<String, User>((
             &["username", "password"],
-            &vec![usr_nm.clone(), pswrd.clone()],
+            &vec![username.clone(), password.clone()],
         ))
         .await;
 
@@ -77,24 +77,28 @@ async fn ensure_master_user(mut state: AppState) {
         prv: PrivilegeT::Proprietor,
         home_ds: Uuid::new_v4(),
         nickname: "master".to_string(),
-        username: usr_nm,
-        password: pswrd,
+        username: username,
+        password: password,
         changes: 0,
         pfp: None,
     };
 
     match user {
         Ok(u) if u.prv != PrivilegeT::Proprietor => {
-            state
+            let mut tr = state
                 .pg_interface
-                .delete_many::<Uuid, User>(&[u.id])
+                .begin_transaction()
+                .await
+                .expect("transction must be set up");
+
+            tr.delete_many::<Uuid, User>(&[u.id])
                 .await
                 .expect("generic db ops are expected to succeed");
-            state
-                .pg_interface
-                .insert_one(master_user, false)
+            tr.insert_one(master_user, false)
                 .await
                 .expect("generic db ops are expected to succeed");
+
+            tr.commit().await.expect("transction must succeed");
         }
         Err(e) if e == InternalError::NoMatches => {
             state
@@ -108,6 +112,24 @@ async fn ensure_master_user(mut state: AppState) {
         }
         _ => {}
     }
+}
+
+fn load_imks() -> Vec<Intermediate> {
+    let imks_dir_path =
+        env::var("IMKS_DIR_PATH").expect("a directory for the intermediate keys must be set");
+
+    let dir = fs::read_dir(imks_dir_path).expect("given directory must exist");
+    // let mut files
+
+    for file in dir {
+        match file {
+            Ok(k) => {}
+            Err(_) => {
+                panic!("a file entry couldnt be read")
+            }
+        }
+    }
+    Vec::new()
 }
 
 async fn setup() -> AppState {
