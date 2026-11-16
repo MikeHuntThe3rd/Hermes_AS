@@ -45,7 +45,10 @@ use crate::{
         post::*,
     },
     responses::error_t::InternalError,
-    types::{B64_ENGINE, ED25519_PKCS8_PREFIX, Intermediate, JwtSignerKey, PLACE_HOLDER_UUID},
+    types::{
+        B64_ENGINE, BindVal, ED25519_PKCS8_PREFIX, Intermediate, JwtSignerKey, LogicalOp,
+        PLACE_HOLDER_UUID,
+    },
 };
 use crate::{handlers::get::get_signed_ds_eps, types::PrivilegeT};
 use types::{AppState, User};
@@ -70,10 +73,13 @@ async fn ensure_master_user(mut state: AppState) {
 
     let user = state
         .pg_interface
-        .select_one::<String, User>((
-            &["username", "password"],
-            &vec![username.clone(), password.clone()],
-        ))
+        .select_one::<String, User>(
+            (
+                &["username", "password"],
+                &vec![username.clone(), password.clone()],
+            ),
+            LogicalOp::AND,
+        )
         .await;
 
     let master_user = User {
@@ -95,10 +101,10 @@ async fn ensure_master_user(mut state: AppState) {
                 .await
                 .expect("transction must be set up");
 
-            tr.delete_many::<Uuid, User>(&[u.id])
+            tr.delete_matches::<Uuid, User>(&["id"], &vec![u.id], LogicalOp::AND)
                 .await
                 .expect("generic db ops are expected to succeed");
-            tr.insert_one(master_user, false)
+            tr.insert_one(master_user, BindVal::ND)
                 .await
                 .expect("generic db ops are expected to succeed");
 
@@ -107,7 +113,7 @@ async fn ensure_master_user(mut state: AppState) {
         Err(e) if e == InternalError::NoMatches => {
             state
                 .pg_interface
-                .insert_one(master_user, false)
+                .insert_one(master_user, BindVal::ND)
                 .await
                 .expect("generic db ops are expected to succeed");
         }
