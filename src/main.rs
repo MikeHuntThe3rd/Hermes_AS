@@ -9,12 +9,12 @@ use std::{collections::HashMap, env, fs, sync::Arc, time::Duration, vec};
 
 use axum::{
     Router,
-    http::{Method, StatusCode, header},
+    http::{Method, header},
     routing::{delete, get, patch, post},
 };
 
 use base64::Engine;
-use der::{Decode, Encode, zeroize::Zeroize};
+use der::{Decode, zeroize::Zeroize};
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use fred::{
     interfaces::ClientLike,
@@ -28,13 +28,12 @@ use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower_http::cors::{Any, CorsLayer};
 use uuid::Uuid;
 use x509_cert::{
-    builder::CertificateBuilder,
     certificate::{CertificateInner, Rfc5280},
     ext::pkix::SubjectKeyIdentifier,
 };
 
 use crate::{
-    certificates::{intermediate_keys::Pki, profile_builder::IntermediateProfile},
+    certificates::intermediate_keys::Pki,
     db::DbInterface,
     handlers::{
         delete::{delete_self, revoke_device},
@@ -46,7 +45,7 @@ use crate::{
         post::*,
     },
     responses::error_t::InternalError,
-    types::{B64_ENGINE, ED25519_PKCS8_PREFIX, Intermediate, JwtSignerKey, PLACE_HOLDER_UUID, Res},
+    types::{B64_ENGINE, ED25519_PKCS8_PREFIX, Intermediate, JwtSignerKey, PLACE_HOLDER_UUID},
 };
 use crate::{handlers::get::get_signed_ds_eps, types::PrivilegeT};
 use types::{AppState, User};
@@ -125,15 +124,16 @@ fn load_imks() -> Vec<Intermediate> {
     let imks_priv_key_paths =
         env::var("IMKS_PRIV_KEY_PATHS").expect("a directory for the intermediate keys must be set");
     let priv_key_paths: Vec<&str> = (&imks_priv_key_paths).split(';').collect();
-    let pub_to_priv_keys: HashMap<[u8; 32], SigningKey> = HashMap::new();
+    let mut pub_to_priv_keys: HashMap<[u8; 32], SigningKey> = HashMap::new();
 
     for priv_key_path in priv_key_paths {
-        let secret_key_bytes: &[u8; 32] = fs::read(priv_key_path)
-            .expect("file reads need to succeed")
+        let priv_key_bytes = fs::read(priv_key_path).expect("file reads need to succeed");
+        let secret_key_bytes: [u8; 32] = priv_key_bytes
             .as_slice()
             .try_into()
             .expect("the read private key is of invalid length");
-        let signer = SigningKey::from_bytes(secret_key_bytes);
+
+        let signer = SigningKey::from_bytes(&secret_key_bytes);
         pub_to_priv_keys.insert(signer.verifying_key().to_bytes(), signer);
     }
 
@@ -196,7 +196,7 @@ fn load_imks() -> Vec<Intermediate> {
         };
         imks.push(imk);
     }
-    Vec::new()
+    return imks;
 }
 
 async fn setup() -> AppState {
@@ -257,7 +257,7 @@ async fn setup() -> AppState {
             .expect("failed to create the postgres db connection"),
         kvs_client: kv_client,
         pki: Pki {
-            intermediates: Arc::new(Vec::new()),
+            intermediates: Arc::new(load_imks()),
         },
     };
 
