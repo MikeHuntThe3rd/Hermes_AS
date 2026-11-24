@@ -26,7 +26,9 @@ CREATE TABLE devices (
 
 CREATE TABLE dss (
     id UUID PRIMARY KEY DEFAULT uuidv4(),
-    ep TEXT NOT NULL
+    base_url text NOT NULL,
+    name text NOT NULL,
+    max_key_pkgs smallint NOT NULL
 );
 
 CREATE TABLE deletions (

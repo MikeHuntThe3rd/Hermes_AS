@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use base64::engine::{GeneralPurpose, general_purpose::URL_SAFE_NO_PAD};
 use derive_macros::Bindable;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use fred::clients::Client;
+use fred::clients::{self, Client};
 use jsonwebtoken::{DecodingKey, EncodingKey};
 use serde::{Deserialize, Serialize};
 use sqlx::{Database, Postgres, postgres::PgArguments, query::QueryAs};
@@ -165,7 +165,9 @@ pub struct Deletion {
 #[ids = "id"]
 pub struct Ds {
     pub id: Uuid,
-    pub ep: String,
+    pub base_url: String,
+    pub name: String,
+    pub max_key_pkgs: i16,
 }
 
 pub struct JwtSignerKey {
@@ -183,8 +185,15 @@ pub struct JwtSignerKey {
 pub struct AppState {
     pub jwt_okp: Arc<JwtSignerKey>,
     pub pg_interface: DbInterface<DbPool<Postgres>>,
-    pub kvs_client: Client,
+    pub kvs_client: fred::clients::Client,
     pub pki: Pki,
+    pub https_client: reqwest::Client,
+}
+
+#[derive(Deserialize)]
+pub struct DsInfo {
+    pub name: String,
+    pub max_key_pkgs: u8,
 }
 
 #[derive(Serialize, Deserialize)]
