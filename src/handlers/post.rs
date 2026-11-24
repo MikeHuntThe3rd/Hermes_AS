@@ -6,7 +6,11 @@ use crate::{
     },
     responses::error_t::*,
 };
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use base64::Engine;
 use fred::interfaces::KeysInterface;
 use jsonwebtoken::{Validation, decode};
@@ -458,5 +462,41 @@ pub async fn add_device(
         success: true,
         msg: String::new(),
         data: Some(res),
+    });
+}
+
+pub async fn set_ds(
+    _auth: AuthUser,
+    State(mut state): State<AppState>,
+    Path(base_url): Path<String>,
+) -> Result<Res<()>, InternalError> {
+    let ds: DsInfo = state
+        .https_client
+        .get(&base_url)
+        .send()
+        .await
+        .map_err(|_| InternalError::BadRequest)?
+        .json()
+        .await
+        .map_err(|_| InternalError::DecodeEncodeErr)?;
+
+    state
+        .pg_interface
+        .insert_one(
+            Ds {
+                id: PLACE_HOLDER_UUID,
+                base_url: base_url,
+                name: ds.name,
+                max_key_pkgs: ds.max_key_pkgs as i16,
+            },
+            BindVal::ND,
+        )
+        .await?;
+
+    return Ok(Res {
+        status: StatusCode::OK,
+        success: true,
+        msg: String::new(),
+        data: None,
     });
 }

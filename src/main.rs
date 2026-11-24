@@ -265,6 +265,7 @@ async fn setup() -> AppState {
         pki: Pki {
             intermediates: Arc::new(load_imks()),
         },
+        https_client: reqwest::Client::new(),
     };
 
     ensure_master_user(state.clone()).await;
@@ -279,13 +280,7 @@ async fn main() {
 
     let cors = CorsLayer::new()
         .allow_origin(Any)
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PATCH,
-            Method::DELETE,
-            Method::OPTIONS,
-        ])
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
         .max_age(Duration::from_secs(3600));
 
@@ -313,6 +308,7 @@ async fn main() {
         .route("/JWKS", get(get_jwt_okp_keys));
 
     let dir: Router<AppState> = Router::new()
+        .route("/ds-provider", post(set_ds))
         .route("/ds-providers", get(get_signed_ds_eps))
         .route("/deletions/initial", get(get_initial_deletions))
         .route("/deletions/{cursor}", get(get_deletions_from));

@@ -14,7 +14,7 @@ use crate::{
     axum_trait_impls::extractors::AuthUser,
     handlers::sign_json_object,
     responses::error_t::InternalError,
-    types::{AppState, B64_ENGINE, BindVal::ID, Device, Ds, LogicalOp, Res, User},
+    types::{AppState, B64_ENGINE, Device, Ds, LogicalOp, Res, User},
 };
 
 #[derive(Serialize)]
@@ -59,12 +59,6 @@ pub struct SignedDeviceList {
     pub key_id: String,
     pub signature: String,
 }
-
-// #[derive(Serialize)]
-// pub struct DsElement {
-//     ds_id: Uuid,
-//     endpoint: String,
-// }
 
 #[derive(Serialize)]
 pub struct SignedDsList {
