@@ -13,13 +13,17 @@ use axum::{
 };
 use base64::Engine;
 use fred::interfaces::KeysInterface;
-use jsonwebtoken::{Validation, decode};
+use jsonwebtoken::{Validation, crypto::verify, decode};
 use serde::Deserialize;
 use time::{Duration, OffsetDateTime, SignedDuration};
 use tls_codec::{Serialize, VLByteSlice};
 use uuid::Uuid;
 
 use crate::{axum_trait_impls::creation::encode_to_jwt, responses::error_t::GenericErr, types::*};
+
+use argon2::{
+    Algorithm::Argon2id, Argon2, password_hash::{Error::Internal, PasswordHasher, PasswordVerifier, phc::PasswordHash}
+};
 
 #[derive(serde::Serialize, Deserialize)]
 pub struct UserTokenObj {
@@ -74,19 +78,18 @@ pub async fn login(
     State(mut state): State<AppState>,
     Json(data): Json<LoginCred>,
 ) -> Result<Res<UserTokenObj>, GenericErr> {
-    let user: User = state
+    let user: User  = state
         .pg_interface
         .select_one(
-            (
-                &vec!["username", "password"],
-                &vec![&data.username, &data.password],
-            ),
-            LogicalOp::AND,
+            (&["username"], &[data.username]),
+            LogicalOp::AND
         )
         .await
         .map_err(|_| GenericErr::Auth(AuthError::InvalidCredentials))?;
 
-    if user.username == data.username && user.password == data.password {
+    let password_in_db = PasswordHash::new(&user.password).map_err(|_| InternalError::DecodeEncodeErr)?;
+
+    if Argon2::default().verify_password(data.password.as_bytes(), &password_in_db).is_ok(){
         let now_utc = OffsetDateTime::now_utc();
 
         let refersh_uuid = Uuid::new_v4();
@@ -252,6 +255,8 @@ pub async fn sign_up(
         .await
         .map_err(|e| GenericErr::Internal(e))?;
 
+    let hashed_password = Argon2::default().hash_password(&data.password.as_bytes()).map_err(|_| InternalError::DecodeEncodeErr)?.to_string();
+
     let user: User = tr
         .insert_one(
             User {
@@ -260,7 +265,7 @@ pub async fn sign_up(
                 home_ds: Uuid::new_v4(),
                 nickname: data.nickname,
                 username: data.username,
-                password: data.password,
+                password: hashed_password,
                 changes: 0,
                 pfp: None,
             },

@@ -26,4 +26,4 @@ time = "0.3.55"
 hex = "0.4.3"
 der = { version = "0.8.3", features = ["std"] }
 dotenvy = "0.15.7"
-
+argon2 = "0.6.0"
