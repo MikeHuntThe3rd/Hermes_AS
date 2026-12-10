@@ -79,14 +79,6 @@ pub enum TokenType {
     Refresh,
 }
 
-#[derive(Debug, sqlx::Type, Serialize, Deserialize, PartialEq)]
-#[sqlx(type_name = "relation_t")]
-pub enum RelationT {
-    Friends,
-    Pending,
-    Blocked,
-}
-
 #[derive(Debug, sqlx::Type, Serialize, Deserialize, Clone, PartialEq)]
 #[sqlx(type_name = "privilege_t")]
 pub enum PrivilegeT {
