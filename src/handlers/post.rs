@@ -12,6 +12,7 @@ use axum::{
     http::StatusCode,
 };
 use base64::Engine;
+use ed25519_dalek::VerifyingKey;
 use fred::interfaces::KeysInterface;
 use jsonwebtoken::{Validation, crypto::verify, decode};
 use serde::Deserialize;
@@ -22,7 +23,9 @@ use uuid::Uuid;
 use crate::{axum_trait_impls::creation::encode_to_jwt, responses::error_t::GenericErr, types::*};
 
 use argon2::{
-    Algorithm::Argon2id, Argon2, password_hash::{Error::Internal, PasswordHasher, PasswordVerifier, phc::PasswordHash}
+    Algorithm::Argon2id,
+    Argon2,
+    password_hash::{Error::Internal, PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
 
 #[derive(serde::Serialize, Deserialize)]
@@ -74,22 +77,29 @@ pub struct SignupCred {
     pub password: String,
 }
 
+#[derive(Deserialize)]
+pub struct CreateDevice {
+    pub public_key: String,
+    pub device_name: String,
+}
+
 pub async fn login(
     State(mut state): State<AppState>,
     Json(data): Json<LoginCred>,
 ) -> Result<Res<UserTokenObj>, GenericErr> {
-    let user: User  = state
+    let user: User = state
         .pg_interface
-        .select_one(
-            (&["username"], &[data.username]),
-            LogicalOp::AND
-        )
+        .select_one((&["username"], &[data.username]), LogicalOp::AND)
         .await
         .map_err(|_| GenericErr::Auth(AuthError::InvalidCredentials))?;
 
-    let password_in_db = PasswordHash::new(&user.password).map_err(|_| InternalError::DecodeEncodeErr)?;
+    let password_in_db =
+        PasswordHash::new(&user.password).map_err(|_| InternalError::DecodeEncodeErr)?;
 
-    if Argon2::default().verify_password(data.password.as_bytes(), &password_in_db).is_ok(){
+    if Argon2::default()
+        .verify_password(data.password.as_bytes(), &password_in_db)
+        .is_ok()
+    {
         let now_utc = OffsetDateTime::now_utc();
 
         let refersh_uuid = Uuid::new_v4();
@@ -255,7 +265,10 @@ pub async fn sign_up(
         .await
         .map_err(|e| GenericErr::Internal(e))?;
 
-    let hashed_password = Argon2::default().hash_password(&data.password.as_bytes()).map_err(|_| InternalError::DecodeEncodeErr)?.to_string();
+    let hashed_password = Argon2::default()
+        .hash_password(&data.password.as_bytes())
+        .map_err(|_| InternalError::DecodeEncodeErr)?
+        .to_string();
 
     let user: User = tr
         .insert_one(
@@ -405,9 +418,16 @@ pub async fn create_new_user_invite(
 pub async fn add_device(
     auth: AuthUser,
     State(mut state): State<AppState>,
-    Json(data): Json<DeviceRegistration>,
+    Json(data): Json<CreateDevice>,
 ) -> Result<Res<DeviceCredential>, GenericErr> {
-    let valid_reg = validate_registration(auth.user_id, &data)?;
+    let pubkey_bytes: [u8; 32] = B64_ENGINE
+        .decode(data.public_key)
+        .map_err(|_| InternalError::DecodeEncodeErr)?
+        .try_into()
+        .map_err(|_| InternalError::DecodeEncodeErr)?;
+
+    let verifying_key =
+        VerifyingKey::from_bytes(&pubkey_bytes).map_err(|_| InternalError::DecodeEncodeErr)?;
 
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let signer = state.pki.get_im_key(now).ok_or(InternalError::NoMatches)?;
@@ -418,7 +438,7 @@ pub async fn add_device(
         signer,
         auth.user_id,
         device_id,
-        &valid_reg.verifying_key,
+        &verifying_key,
         now,
         SignedDuration::days(1).as_seconds_f64() as i64,
     )?;
@@ -434,7 +454,7 @@ pub async fn add_device(
             user_id: auth.user_id,
             name: data.device_name,
             cert_der: leaf.leaf_der.clone(),
-            sig_pubkey: data.sig_pubkey.into_bytes(),
+            sig_pubkey: pubkey_bytes.to_vec(),
             cert_serial: leaf.serial,
             cert_not_after: leaf.not_after,
             key_id: leaf.key_id.clone(),

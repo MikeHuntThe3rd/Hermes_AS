@@ -15,7 +15,7 @@ CREATE TABLE devices (
     --make sure this uuid is v7
   id UUID PRIMARY KEY,
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL,
+  "name" TEXT NOT NULL,
   cert_der BYTEA NOT NULL,
   sig_pubkey BYTEA NOT NULL,
   cert_serial BYTEA NOT NULL,
@@ -27,13 +27,13 @@ CREATE TABLE devices (
 CREATE TABLE dss (
     id UUID PRIMARY KEY DEFAULT uuidv4(),
     base_url text NOT NULL,
-    name text NOT NULL,
+    "name" text NOT NULL,
     max_key_pkgs smallint NOT NULL
 );
 
 CREATE TABLE deletions (
-  seq        bigserial PRIMARY KEY,         -- cursor order for GET /deletions
-  user_id    uuid   NOT NULL UNIQUE,        -- no FK: the users row is gone
+  seq        bigserial PRIMARY KEY,         
+  user_id    uuid   NOT NULL UNIQUE,       
   deleted_at bigint NOT NULL,
   key_id     text   NOT NULL,
   signature  bytea  NOT NULL
