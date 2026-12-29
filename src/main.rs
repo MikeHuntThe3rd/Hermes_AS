@@ -191,7 +191,7 @@ fn load_imks() -> Vec<Intermediate> {
         let not_after = tbs.validity().not_after.to_unix_duration().as_secs() as i64;
 
         let imk = Intermediate {
-            key_id: hex::encode(&ski),
+            key_id: B64_ENGINE.encode(&ski),
             ski,
             cert_der: der,
             subject: tbs.subject().clone(),
