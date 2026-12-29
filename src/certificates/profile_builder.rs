@@ -58,11 +58,11 @@ impl BuilderProfile for HermesProfile {
         extensions.push(
             SubjectAltName(vec![
                 GeneralName::UniformResourceIdentifier(Ia5String::new(&format!(
-                    "urn:uuid:{}",
+                    "urn:user:uuid:{}",
                     self.user_id
                 ))?),
                 GeneralName::UniformResourceIdentifier(Ia5String::new(&format!(
-                    "urn:uuid:{}",
+                    "urn:device:uuid:{}",
                     self.device_id
                 ))?),
             ])
